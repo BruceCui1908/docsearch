@@ -1,0 +1,46 @@
+x-app: &app
+  build: .
+  environment:
+    API_KEYS: ${API_KEYS:?set API_KEYS}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:?set OPENAI_API_KEY}
+    DATABASE_URL: postgresql+psycopg://app:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres/app
+    CHROMA_MODE: http
+    CHROMA_HOST: chroma
+    TASK_MODE: celery
+    STORAGE_DIR: /data/uploads
+  volumes: ["uploads:/data"]
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_started}
+    chroma: {condition: service_started}
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *app
+    ports: ["127.0.0.1:8000:8000"]
+  worker:
+    <<: *app
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2
+    depends_on:
+      api: {condition: service_started}
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: ["pg:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "app"]
+      interval: 5s
+      retries: 10
+  redis:
+    image: redis:7
+    command: redis-server --appendonly yes
+    volumes: ["redis:/data"]
+  chroma:
+    image: chromadb/chroma:1.5.9
+    volumes: ["chroma:/data"]
+
+volumes: {uploads: {}, pg: {}, redis: {}, chroma: {}}
