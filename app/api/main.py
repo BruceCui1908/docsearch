@@ -45,7 +45,8 @@ class InlineQueue:
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    # This runs once when the server starts, building the database, Chroma store and services.
+    # This runs once when the server starts, building the database, Chroma store and
+    # services.
     # Code after yield would run at shutdown, but there's none.
     # Tests pass their own settings; otherwise they come from the environment.
     @asynccontextmanager
@@ -58,7 +59,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def container(request: Request) -> Container:
         return request.app.state.container
 
-
     Deps = Annotated[Container, Depends(container)]
 
     def tenant(c: Deps, key: Annotated[str, Depends(api_key_header)]) -> str:
@@ -69,6 +69,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     Tenant = Annotated[str, Depends(tenant)]
 
+    # This registers the function to run whenever a DomainError or any subclass
+    # escapes a route or dependency.
     @app.exception_handler(DomainError)
     async def on_domain_error(_: Request, exc: DomainError):
         return JSONResponse({"detail": str(exc)}, status_code=exc.status_code)
@@ -77,7 +79,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health():
         return {"status": "ok"}
 
-    # Plain `def` endpoints run in a threadpool, so blocking I/O does not stall the event loop.
+    # Plain `def` endpoints run in a threadpool, so blocking I/O does not stall the
+    # event loop.
+
+    # File() and Form() mean the request is multipart/form-data. Because a file can't
+    # travel in an ordinary JSON body, the extra details are sent as a JSON string
+    # and parsed by hand:
     @app.post("/documents", status_code=202, response_model=DocumentOut)
     def upload(
         c: Deps,
@@ -90,17 +97,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             extra = UploadMetadata.model_validate_json(info)
         except ValidationError as exc:
             raise InvalidDocument(f"Invalid info: {exc.errors()[0]['msg']}") from None
+
+        # It reads at most one byte over the limit. That's enough for submit to
+        # detect an oversized file, without loading all of it into the app's bytes.
         data = file.file.read(c.settings.max_upload_bytes + 1)
+
         if c.settings.task_mode == "celery":
             from ..worker import CeleryQueue
 
             queue = CeleryQueue()
         else:
             queue = InlineQueue(background, c)
+
         return c.ingestion.submit(
-            tenant_id, file.filename or "", data, extra.tags, extra.metadata, queue
+            tenant_id, file.filename or "", data, extra.tags, extra.metadata, queue,
         )
 
+    # Query(ge=1, le=100) means greater than or equal to 1 and less than or equal to
+    # 100. A value outside that range gets a 422 before your function runs.
     @app.get("/documents", response_model=list[DocumentOut])
     def list_documents(
         c: Deps,

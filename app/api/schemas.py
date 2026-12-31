@@ -44,6 +44,12 @@ class Filters(BaseModel):
     created_before: AwareDatetime | None = None
 
 
+'''
+{"query": "how much leave do I get?",
+ "top_k": 3,
+ "min_score": 0.3,
+ "filters": {"tags": ["hr"]}}
+ '''
 class SearchRequest(BaseModel):
     query: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
