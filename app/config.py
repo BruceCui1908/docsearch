@@ -37,7 +37,9 @@ class Settings(BaseSettings):
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("chunk_overlap must be smaller than chunk_size")
         if self.embedding_provider == "openai" and not self.openai_api_key:
-            raise ValueError("OPENAI_API_KEY is required (or set EMBEDDING_PROVIDER=hashing)")
+            raise ValueError(
+                "OPENAI_API_KEY is required (or set EMBEDDING_PROVIDER=hashing)"
+            )
         return self
 
 

@@ -3,17 +3,26 @@ import secrets
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import (BackgroundTasks, Depends, FastAPI, File, Form, HTTPException,
-                     Query, Request, UploadFile)
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 from pydantic import ValidationError
 
-from ..config import Settings, get_settings
-from ..container import Container, build_container
-from ..domain.errors import DomainError, InvalidDocument, NotFound
-from ..domain.models import SearchFilters
-from .schemas import DocumentOut, HitOut, SearchRequest, UploadMetadata
+from app.api.schemas import DocumentOut, HitOut, SearchRequest, UploadMetadata
+from app.config import Settings, get_settings
+from app.container import Container, build_container
+from app.domain.errors import DomainError, InvalidDocument, NotFound
+from app.domain.models import SearchFilters
 
 log = logging.getLogger(__name__)
 api_key_header = APIKeyHeader(name="X-API-Key")
@@ -21,6 +30,7 @@ api_key_header = APIKeyHeader(name="X-API-Key")
 
 class InlineQueue:
     """Runs after the response is sent. For development: jobs are lost on restart."""
+
     def __init__(self, tasks: BackgroundTasks, container: Container):
         self.tasks, self.container = tasks, container
 
@@ -35,6 +45,9 @@ class InlineQueue:
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    # This runs once when the server starts, building the database, Chroma store and services.
+    # Code after yield would run at shutdown, but there's none.
+    # Tests pass their own settings; otherwise they come from the environment.
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.container = build_container(settings or get_settings())
@@ -44,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def container(request: Request) -> Container:
         return request.app.state.container
+
 
     Deps = Annotated[Container, Depends(container)]
 
@@ -65,8 +79,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Plain `def` endpoints run in a threadpool, so blocking I/O does not stall the event loop.
     @app.post("/documents", status_code=202, response_model=DocumentOut)
-    def upload(c: Deps, tenant_id: Tenant, background: BackgroundTasks,
-               file: Annotated[UploadFile, File()], info: Annotated[str, Form()] = "{}"):
+    def upload(
+        c: Deps,
+        tenant_id: Tenant,
+        background: BackgroundTasks,
+        file: Annotated[UploadFile, File()],
+        info: Annotated[str, Form()] = "{}",
+    ):
         try:
             extra = UploadMetadata.model_validate_json(info)
         except ValidationError as exc:
@@ -74,16 +93,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         data = file.file.read(c.settings.max_upload_bytes + 1)
         if c.settings.task_mode == "celery":
             from ..worker import CeleryQueue
+
             queue = CeleryQueue()
         else:
             queue = InlineQueue(background, c)
-        return c.ingestion.submit(tenant_id, file.filename or "", data,
-                                  extra.tags, extra.metadata, queue)
+        return c.ingestion.submit(
+            tenant_id, file.filename or "", data, extra.tags, extra.metadata, queue
+        )
 
     @app.get("/documents", response_model=list[DocumentOut])
-    def list_documents(c: Deps, tenant_id: Tenant,
-                       limit: Annotated[int, Query(ge=1, le=100)] = 20,
-                       offset: Annotated[int, Query(ge=0)] = 0):
+    def list_documents(
+        c: Deps,
+        tenant_id: Tenant,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ):
         return c.repo.list(tenant_id, limit, offset)
 
     @app.get("/documents/{document_id}", response_model=DocumentOut)
@@ -98,7 +122,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/search", response_model=list[HitOut])
     def search(body: SearchRequest, c: Deps, tenant_id: Tenant):
-        return c.search.search(tenant_id, body.query, body.top_k,
-                               SearchFilters(**body.filters.model_dump()), body.min_score)
+        return c.search.search(
+            tenant_id,
+            body.query,
+            body.top_k,
+            SearchFilters(**body.filters.model_dump()),
+            body.min_score,
+        )
 
     return app

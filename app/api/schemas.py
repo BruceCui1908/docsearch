@@ -3,10 +3,13 @@ from typing import Annotated
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
-from ..domain.models import Status
+from app.domain.models import Status
 
+# Tags and keys must be 1–40 letters, digits, underscores or hyphens, so "hr docs" is rejected.
 Tag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,40}$")]
 Key = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,40}$")]
+# Value allows only simple values, not null, lists or nested objects,
+# which suits how the chunk metadata is used for filtering.
 Value = str | int | float | bool
 
 
@@ -17,6 +20,7 @@ class UploadMetadata(BaseModel):
 
 
 class DocumentOut(BaseModel):
+    # This lets Pydantic build the model by reading an object's attributes (doc.id, doc.filename), not just dictionary keys:
     model_config = ConfigDict(from_attributes=True)
     id: str
     filename: str
@@ -41,7 +45,9 @@ class Filters(BaseModel):
 
 
 class SearchRequest(BaseModel):
-    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    query: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+    ]
     top_k: int = Field(5, ge=1, le=50)
     min_score: float | None = Field(None, ge=-1, le=1)
     filters: Filters = Field(default_factory=Filters)
